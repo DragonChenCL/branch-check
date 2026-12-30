@@ -1,0 +1,5 @@
+import {
+  "DragonChenCL/branch-check" @lib,
+}
+
+pkgtype(kind: "executable")

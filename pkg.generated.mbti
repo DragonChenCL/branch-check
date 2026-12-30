@@ -1,0 +1,75 @@
+// Generated file, DON'T EDIT IT
+package "DragonChenCL/branch-check"
+
+import {
+  "moonbitlang/core/debug",
+}
+
+// Values
+pub fn check(Graph) -> Report
+
+pub fn fog_harbor_echo() -> Graph
+
+pub fn fog_harbor_echo_fixed() -> Graph
+
+pub fn health_of(Array[Issue]) -> Int32
+
+pub fn kind_name(IssueKind) -> String
+
+pub fn reachable_ids(Graph) -> Array[String]
+
+pub fn render_report(Report) -> String
+
+// Errors
+
+// Types and methods
+#derive(@debug.Debug)
+pub struct Edge {
+  from_id : String
+  to_id : String
+  label : String
+}
+
+#derive(@debug.Debug)
+pub struct Graph {
+  start_id : String
+  nodes : Array[Node]
+  edges : Array[Edge]
+}
+
+#derive(@debug.Debug)
+pub struct Issue {
+  kind : IssueKind
+  node_id : String
+  detail : String
+  fix : String
+}
+
+#derive(Eq, @debug.Debug)
+pub enum IssueKind {
+  Unreachable
+  DeadEnd
+  CausalBreak
+  UnknownNode
+}
+
+#derive(@debug.Debug)
+pub struct Node {
+  id : String
+  title : String
+  gives : String
+  requires : String
+  is_ending : Bool
+}
+
+#derive(@debug.Debug)
+pub struct Report {
+  issues : Array[Issue]
+  health : Int32
+  reachable_count : Int32
+  node_count : Int32
+}
+
+// Type aliases
+
+// Traits
