@@ -641,11 +641,11 @@ kbd{margin-left:4px;background:#141517;border-radius:6px;border:1px solid #fffff
     <details id="modelSettings">
       <summary>模型设置 · BYOK</summary>
       <label for="aiBase">API 地址（OpenAI 兼容）</label>
-      <input id="aiBase" type="url" placeholder="https://api.openai.com/v1" autocomplete="off">
-      <label for="aiModel">模型</label><input id="aiModel" placeholder="gpt-4o-mini" autocomplete="off">
+      <input id="aiBase" type="url" placeholder="https://api-inference.modelscope.cn/v1" autocomplete="off">
+      <label for="aiModel">模型</label><input id="aiModel" placeholder="Qwen/Qwen3.8-Flash-Next" autocomplete="off">
       <div class="spread"><label for="aiKey">API Key</label><button class="flat-btn" id="clearKey">清除 Key</button></div>
       <input id="aiKey" type="password" autocomplete="off" placeholder="留空使用本地规则">
-      <p>Key 仅保留在当前页面。请只使用可信接口，调用失败会自动切换到本地解析。</p>
+      <p>地址和模型留空时使用 ModelScope 的 Qwen/Qwen3.8-Flash-Next。Key 仅保留在当前页面。请只使用可信接口，调用失败会提示原因并改用本地解析。</p>
     </details>
     <p id="parseHint"></p><p id="importError" role="alert"></p>
     <button id="parseButton" class="primary"><i class="ic" data-icon="graph"></i><span>解析并导入</span></button>
@@ -1332,7 +1332,6 @@ function setStory(parsed,mode,note){
   story=parsed;modeLabel=mode;importNote=note;
   logs=[];undoDraft=null;
   installStory();
-  toast(esc(mode)+' · '+script.length+' 个节点 · 健康分 '+analysis.score,analysis.score===100?'check':'graph');
 }
 function installStory(focus=story.start){
   stopClock();
@@ -1896,12 +1895,14 @@ function localStory(text,name,notes){
 }
 
 
+const modelTimeoutSeconds=180;
 function aiCfg(){
- return {base:$("aiBase").value.trim(),model:$("aiModel").value.trim(),key:$("aiKey").value.trim()};
+ const base=$("aiBase"),model=$("aiModel");
+ return {base:base.value.trim()||base.placeholder,model:model.value.trim()||model.placeholder,key:$("aiKey").value.trim()};
 }
 function endpoint(c){
  let url;
- try{url=new URL(c.base||"https://api.openai.com/v1")}
+ try{url=new URL(c.base)}
  catch{throw new Error("请检查模型 API 地址")}
  const local=["localhost","127.0.0.1","[::1]"].includes(url.hostname);
  if(url.username||url.password||url.search||url.hash||
@@ -1915,19 +1916,21 @@ async function callAI(prompt,controller=new AbortController(),temperature=0.8){
  const c=aiCfg();
  if(!c.key)return null;
  const url=endpoint(c);
- const timer=setTimeout(()=>controller.abort(),45000);
+ const timer=setTimeout(()=>controller.abort(new Error(`等待 ${modelTimeoutSeconds} 秒后超时`)),modelTimeoutSeconds*1000);
  try{
   let res;
   try{
    res=await fetch(url,{method:"POST",redirect:"error",credentials:"omit",referrerPolicy:"no-referrer",signal:controller.signal,
     headers:{"Content-Type":"application/json","Authorization":"Bearer "+c.key},
-    body:JSON.stringify({model:c.model||"gpt-4o-mini",messages:[{role:"user",content:prompt}],temperature})});
-  }catch{throw new Error(controller.signal.aborted?"模型请求超时或已取消":"请求失败，请检查网络、跨域权限或重定向")}
+    body:JSON.stringify({model:c.model,messages:[{role:"user",content:prompt}],temperature})});
+  }catch{throw new Error("请求失败，请检查网络、跨域权限或重定向")}
   if(!res.ok)throw new Error("模型接口返回 HTTP "+res.status);
   const json=await res.json().catch(()=>null);
   const content=json?.choices?.[0]?.message?.content;
   if(typeof content!=="string"||!content.trim()||content.length>maxBytes)throw new Error("模型响应为空、过长或格式异常");
   return content;
+ }catch(e){
+  throw controller.signal.reason||e;
  }finally{clearTimeout(timer)}
 }
 // Locate complete objects in fenced or annotated model output. Ignore braces in strings.
@@ -1959,7 +1962,7 @@ function refreshHint(){
  const c=aiCfg();
  let hint="本地规则解析 · 文本留在本浏览器。";
  if(c.key){
-  try{hint="真模型解析 (BYOK) · 点击后向 "+endpoint(c).host+" 发送原文和 Key，模型 "+(c.model||"gpt-4o-mini")+"。失败时自动改用本地规则。"}
+  try{hint="真模型解析 (BYOK) · 点击后向 "+endpoint(c).host+" 发送原文和 Key，模型 "+c.model+"。失败时会提示原因并改用本地规则。"}
   catch(e){hint=e.message+"，将使用本地规则。"}
  }
  $("parseHint").textContent=hint;
@@ -2042,7 +2045,7 @@ async function parseSource(){
  const raw=$("sourceText").value,filename=$("storyFile").files[0]?.name||"";
  const job=new AbortController();
  pending=job;busy(true);$("importError").textContent="";
- let warning="";
+ let failure="";
  try{
   validateInput(raw);
   const text=raw.trim(),notes=[];
@@ -2054,24 +2057,37 @@ async function parseSource(){
 格式 {"name":"故事名","start":"s1","nodes":[{"id":"s1","title":"标题","content":"原文","gives":"道具甲、道具乙","requires":"","ending":false}],"edges":[{"from":"s1","to":"s2","label":"选择"}]}。
 忠实保留场景、选项和道具条件，保留原有问题，不擅自修复。无分支则按段落顺序连接，末尾标为结局。每个节点使用唯一 ID，无道具填空字符串。
 故事原文：\n${text}`;
+   const start=performance.now(),label=$("parseButton").querySelector("span");
+   const showWait=()=>{
+    const elapsed=Math.floor((performance.now()-start)/1000);
+    label.textContent=`等待模型 ${Math.min(elapsed,modelTimeoutSeconds)}s / ${modelTimeoutSeconds}s`;
+   };
+   showWait();
+   const ticker=setInterval(showWait,1000);
    try{
     const output=await callAI(prompt,job,0);
-    if(pending!==job)return;
+    if(pending!==job||!$("importer").open)return;
     const modelNotes=[];
     parsed=modelStory(output,modelNotes);
     mode="真模型解析 (BYOK)";
     notes.splice(0,notes.length,...modelNotes);
    }catch(e){
-    if(pending!==job)return;
-    warning="模型解析失败（"+e.message+"），已回退到本地规则。";
-   }
+    if(pending!==job||!$("importer").open)return;
+    failure=e.message;
+   }finally{clearInterval(ticker)}
   }
   parsed??=json||localStory(text,filename.replace(/\.[^.]+$/,"")||"粘贴的故事",notes);
+  const warning=failure?"模型解析失败（"+failure+"），已回退到本地规则。":"";
   setStory(parsed,mode,warning+notes.join(" "));
   $("importer").close();
+  if(failure){
+   $("modalTitle").innerHTML=icon("alert")+"模型解析失败";
+   $("modalContent").textContent=failure+"。已改用本地规则解析，导入 "+script.length+" 个节点。";
+   $("modal").showModal();
+  }else toast(esc(mode)+' · '+script.length+' 个节点 · 健康分 '+analysis.score,analysis.score===100?'check':'graph');
 
  }catch(e){
-  $("importError").textContent=warning+"导入失败："+e.message;
+  $("importError").textContent=(failure?"模型解析失败（"+failure+"），本地":"")+"导入失败："+e.message;
  }finally{if(pending===job){pending=null;busy(false)}}
 }
 
